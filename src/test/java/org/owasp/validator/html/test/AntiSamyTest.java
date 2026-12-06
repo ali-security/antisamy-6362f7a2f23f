@@ -1401,6 +1401,53 @@ static final String test33 = "<html>\n"
         }
     }
 
+    @Test
+    public void testSmuggledTagsInStyleContent() throws ScanException, PolicyException {
+        // HTML tags may be smuggled into a style tag after parsing input to an internal representation.
+        // If that happens, they should be treated as text content and not as children nodes.
+
+        Policy revised = policy.cloneWithDirective(Policy.USE_XHTML,"true");
+        assertThat(as.scan("<style/>b<![cdata[</style><a href=javascript:alert(1)>test", revised, AntiSamy.DOM).getCleanHTML(), not(containsString("javascript")));
+        assertThat(as.scan("<style/>b<![cdata[</style><a href=javascript:alert(1)>test", revised, AntiSamy.SAX).getCleanHTML(), not(containsString("javascript")));
+
+        Policy revised2 = policy.cloneWithDirective(Policy.USE_XHTML,"false");
+        assertThat(as.scan("<select<style/>W<xmp<script>alert(1)</script>", revised2, AntiSamy.DOM).getCleanHTML(), not(containsString("script")));
+        assertThat(as.scan("<select<style/>W<xmp<script>alert(1)</script>", revised2, AntiSamy.SAX).getCleanHTML(), not(containsString("script")));
+    }
+
+    @Test
+    public void testSmuggledTagsInStyleContentAreAllScanned() throws ScanException, PolicyException {
+        // CVE-2022-28367: whatever the number and position of the nodes smuggled into a style tag,
+        // all of them must be scanned as CSS and none may reach the output unscanned, for both
+        // scanners and both serializers.
+        String[] payloads = new String[]{
+                "<style/>b<![cdata[</style><a href=javascript:alert(1)>test",
+                "<select<style/>W<xmp<script>alert(1)</script>",
+                "<select<style/><xmp<script>alert(1)</script>",
+                "<select<style/>W<xmp<script>alert(1)</script></xmp>X<xmp<script>alert(2)</script></xmp>Y<xmp<script>alert(3)</script>",
+                "<select<style/>W<xmp><script>alert(1)</script></xmp><xmp><script>alert(2)</script></xmp><xmp><script>alert(3)</script>",
+                "<select<style/><xmp>a{}</xmp><xmp><script>alert(1)</script></xmp><xmp><script>alert(2)</script>"
+        };
+        StringBuilder leaks = new StringBuilder();
+        for (String useXhtml : new String[]{"true", "false"}) {
+            Policy revised = policy.cloneWithDirective(Policy.USE_XHTML, useXhtml);
+            for (String payload : payloads) {
+                for (int scanType : new int[]{AntiSamy.DOM, AntiSamy.SAX}) {
+                    String scenario = "\n[useXHTML=" + useXhtml + ", scanner=" + (scanType == AntiSamy.DOM ? "DOM" : "SAX") + "] " + payload;
+                    try {
+                        String clean = as.scan(payload, revised, scanType).getCleanHTML();
+                        if (clean.contains("javascript") || clean.contains("<script")) {
+                            leaks.append(scenario).append(" => ").append(clean);
+                        }
+                    } catch (RuntimeException e) {
+                        leaks.append(scenario).append(" threw ").append(e);
+                    }
+                }
+            }
+        }
+        assertTrue("Smuggled tags escaped style scanning:" + leaks, leaks.length() == 0);
+    }
+
     // TODO: This issue is a valid enhancement request. We are trying to decide whether to implement in the future.
     // Commenting out the test case for now so test failures aren't included in a released version of AntiSamy.
 /*

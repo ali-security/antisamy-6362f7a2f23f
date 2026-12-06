@@ -401,12 +401,26 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
 
         try {
 
-            Node firstChild = ele.getFirstChild();
-            if (firstChild != null) {
+            int childNodesCount = ele.getChildNodes().getLength();
+            if (childNodesCount > 0) {
 
-                String toScan = firstChild.getNodeValue();
+                /*
+                 * HTML tags may be smuggled into a style tag after parsing
+                 * the input to an internal representation. If that happens,
+                 * they must be treated as text content of the style tag and
+                 * scanned as CSS, not left behind as unscanned child nodes.
+                 */
+                StringBuilder toScan = new StringBuilder();
 
-                CleanResults cr = styleScanner.scanStyleSheet(toScan, policy.getMaxInputSize());
+                for (int i = 0; i < childNodesCount; i++) {
+                    Node childNode = ele.getChildNodes().item(i);
+                    if (toScan.length() > 0) {
+                        toScan.append("\n");
+                    }
+                    toScan.append(childNode.getTextContent());
+                }
+
+                CleanResults cr = styleScanner.scanStyleSheet(toScan.toString(), policy.getMaxInputSize());
 
                 errorMessages.addAll(cr.getErrorMessages());
 
@@ -418,16 +432,29 @@ public class AntiSamyDOMScanner extends AbstractAntiSamyScanner {
                  * break all CSS. To prevent that, we have this check.
                  */
 
-                final String cleanHTML = cr.getCleanHTML();
+                String cleanHTML = cr.getCleanHTML();
+                cleanHTML = cleanHTML == null || cleanHTML.equals("") ? "/* */" : cleanHTML;
 
-                if (cleanHTML == null || cleanHTML.equals("")) {
-
-                    firstChild.setNodeValue("/* */");
-
-                } else {
-
+                Node firstChild = ele.getFirstChild();
+                if (firstChild instanceof Text) {
                     firstChild.setNodeValue(cleanHTML);
+                } else {
+                    /*
+                     * The first child is not a text node (e.g. a smuggled
+                     * element), so its value cannot hold the cleaned CSS.
+                     * Replace it with a text node carrying the cleaned CSS.
+                     */
+                    ele.replaceChild(document.createTextNode(cleanHTML), firstChild);
+                }
 
+                /*
+                 * Remove every other node after cleaning CSS, there will
+                 * be only one node in the end, as it always should have.
+                 * Starting from the end due to list updating on the fly.
+                 */
+                for (int i = childNodesCount - 1; i >= 1; i--) {
+                    Node childNode = ele.getChildNodes().item(i);
+                    ele.removeChild(childNode);
                 }
 
             }
