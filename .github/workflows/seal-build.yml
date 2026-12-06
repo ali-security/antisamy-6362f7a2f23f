@@ -1,0 +1,73 @@
+name: seal-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire -Dtest selector; empty runs the full suite"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MAVEN_VERSION: 3.5.3
+    steps:
+      - uses: actions/checkout@v4
+
+      # The 1.5.8 release jar was built with Apache Maven 3.5.3 on JDK 1.8.0_172
+      # (its MANIFEST.MF), compiling to -source/-target 1.7 per pom.xml.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+
+      - name: Cache Maven ${{ env.MAVEN_VERSION }}
+        id: mvn-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/apache-maven-${{ env.MAVEN_VERSION }}
+          key: apache-maven-${{ env.MAVEN_VERSION }}-${{ runner.os }}
+
+      - name: Install Maven ${{ env.MAVEN_VERSION }}
+        if: steps.mvn-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+            | tar -xz -C "$HOME"
+
+      - name: Put Maven on PATH
+        run: |
+          echo "$HOME/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: |
+          java -version
+          mvn -version
+
+      # The project's own build-and-test command (README: "mvn package").
+      # Javadoc generation is skipped: only the main jar is a sealed artifact.
+      - name: Build and test
+        run: |
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -V package -Dmaven.javadoc.skip=true -DtrimStackTrace=false \
+              -Dtest="${{ inputs.test-filter }}" -DfailIfNoTests=false
+          else
+            mvn -B -V package -Dmaven.javadoc.skip=true -DtrimStackTrace=false
+          fi
+
+      - name: Test report summary
+        if: always()
+        run: |
+          if ls target/surefire-reports/*.txt >/dev/null 2>&1; then
+            echo "=== Surefire per-class results ==="
+            cat target/surefire-reports/*.txt | grep -E "^Test set:|^Tests run:"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: antisamy-jar
+          path: target/antisamy-1.5.8.jar
+          if-no-files-found: error
