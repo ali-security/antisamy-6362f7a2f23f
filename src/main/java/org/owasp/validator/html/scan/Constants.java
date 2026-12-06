@@ -46,6 +46,17 @@ public class Constants {
     	"iframe", "script", "link"
     };
 
+    /*
+     * Elements whose content browsers parse as raw text and never as markup.
+     * A comment the HTML parser places inside one of them must not be kept:
+     * once rendered its text would close the element and the markup it
+     * carries would be interpreted (mutation XSS).
+     */
+    static final Set<String> rawTextElements = new HashSet<String>(Arrays.asList(
+        "iframe", "noembed", "noframes", "noscript", "plaintext", "script",
+        "style", "textarea", "title", "xmp"
+    ));
+
     static {
         Attribute paramNameAttr = new Attribute("name", Arrays.asList(Policy.ANYTHING_REGEXP), Collections.<String>emptyList(), null, null );
         Attribute paramValueAttr = new Attribute("value", Arrays.asList(Policy.ANYTHING_REGEXP), Collections.<String>emptyList(), null, null );

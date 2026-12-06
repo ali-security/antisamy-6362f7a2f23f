@@ -1448,6 +1448,80 @@ static final String test33 = "<html>\n"
         assertTrue("Smuggled tags escaped style scanning:" + leaks, leaks.length() == 0);
     }
 
+    @Test
+    public void testRawTextProcessingWhenPreservingComments() throws ScanException, PolicyException {
+        // Concern is that when preserving comments, certain tags would get their content badly parsed
+        // due to mutation XSS.
+        String[] payloads = {
+                "<noscript><!--</noscript><img src=x onerror=mxss(1)>-->",
+                "<textarea/><!--</textarea><img src=x onerror=mxss(1)>-->",
+                "<xmp/><!--</xmp><img src=x onerror=mxss(1)>-->"
+        };
+
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        Tag tag = new Tag("xmp", Collections.<String, Attribute>emptyMap(), Policy.ACTION_VALIDATE);
+        revised = revised.addTagRule(tag);
+
+        for (String payload : payloads) {
+            assertThat(as.scan(payload, revised, AntiSamy.DOM).getCleanHTML(), not(containsString("mxss")));
+            assertThat(as.scan(payload, revised, AntiSamy.SAX).getCleanHTML(), not(containsString("mxss")));
+        }
+    }
+
+    @Test
+    public void testCommentsInRawTextElementsAreNotPreserved() throws ScanException, PolicyException {
+        // CVE-2023-43643: browsers parse the content of raw text elements (noscript, textarea, xmp,
+        // title, noembed, ...) as text. A comment the HTML parser placed inside one of them must not
+        // reach the output, or its text closes the element in the browser and the markup it carries
+        // runs. Checked for every raw text element, self-closing or not, for both scanners and both
+        // serializers.
+        String[] payloads = {
+                "<noscript><!--</noscript><img src=x onerror=mxss(1)>-->",
+                "<noscript/><!--</noscript><img src=x onerror=mxss(1)>-->",
+                "<textarea><!--</textarea><img src=x onerror=mxss(1)>-->",
+                "<textarea/><!--</textarea><img src=x onerror=mxss(1)>-->",
+                "<textarea/><i><!--</textarea><img src=x onerror=mxss(1)>--></i>",
+                "<xmp/><!--</xmp><img src=x onerror=mxss(1)>-->",
+                "<xmp/><b><!--</xmp><img src=x onerror=mxss(1)>--></b>",
+                "<title/><!--</title><img src=x onerror=mxss(1)>-->",
+                "<noembed><!--</noembed><img src=x onerror=mxss(1)>-->",
+                "<noembed/><!--</noembed><img src=x onerror=mxss(1)>-->",
+                "<noframes><!--</noframes><img src=x onerror=mxss(1)>-->",
+                "<style/><!--</style><img src=x onerror=mxss(1)>-->"
+        };
+
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        for (String name : new String[]{"xmp", "noembed", "noframes"}) {
+            revised = revised.addTagRule(new Tag(name, Collections.<String, Attribute>emptyMap(), Policy.ACTION_VALIDATE));
+        }
+        // the default policy truncates title, also check it when title is validated
+        TestPolicy withTitle = revised.addTagRule(new Tag("title", Collections.<String, Attribute>emptyMap(), Policy.ACTION_VALIDATE));
+
+        StringBuilder leaks = new StringBuilder();
+        for (String useXhtml : new String[]{"true", "false"}) {
+            for (TestPolicy rules : new TestPolicy[]{revised, withTitle}) {
+                TestPolicy scanPolicy = rules.cloneWithDirective(Policy.USE_XHTML, useXhtml);
+                for (String payload : payloads) {
+                    for (int scanType : new int[]{AntiSamy.DOM, AntiSamy.SAX}) {
+                        String clean = as.scan(payload, scanPolicy, scanType).getCleanHTML();
+                        if (clean.contains("mxss")) {
+                            leaks.append("\n[useXHTML=").append(useXhtml)
+                                    .append(", title=").append(rules == withTitle ? "validate" : "truncate")
+                                    .append(", scanner=").append(scanType == AntiSamy.DOM ? "DOM" : "SAX")
+                                    .append("] ").append(payload).append(" => ").append(clean);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("Comments preserved inside raw text elements:" + leaks, leaks.length() == 0);
+
+        // comments outside raw text elements are still preserved
+        TestPolicy keep = revised.cloneWithDirective(Policy.PRESERVE_SPACE, "true").cloneWithDirective(Policy.FORMAT_OUTPUT, "false");
+        assertEquals("<div>text <!-- comment --></div>", as.scan("<div>text <!-- comment --></div>", keep, AntiSamy.DOM).getCleanHTML());
+        assertEquals("<div>text <!-- comment --></div>", as.scan("<div>text <!-- comment --></div>", keep, AntiSamy.SAX).getCleanHTML());
+    }
+
     // TODO: This issue is a valid enhancement request. We are trying to decide whether to implement in the future.
     // Commenting out the test case for now so test failures aren't included in a released version of AntiSamy.
 /*

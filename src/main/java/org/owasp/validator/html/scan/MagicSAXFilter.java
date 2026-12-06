@@ -69,6 +69,9 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 	private boolean isNofollowAnchors;
 	private boolean isValidateParamAsEmbed;
 	private boolean inCdata = false;
+	// number of open raw text elements (textarea, xmp, noscript...) around
+	// the current position, comments inside them are not preserved
+	private int rawTextDepth = 0;
     // From policy
     private boolean preserveComments;
     private int maxInputSize;
@@ -91,6 +94,7 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
         cssAttributes = null;
         cssScanner = null;
         inCdata = false;
+        rawTextDepth = 0;
 
     }
 
@@ -119,7 +123,10 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 
     public void comment(XMLString text, Augmentations augs) throws XNIException {
 
-		if (preserveComments) {
+		// Browsers parse the content of raw text elements as text, so a comment
+		// inside one of them would not be a comment once rendered and could
+		// close the element early.
+		if (preserveComments && rawTextDepth == 0) {
 			String value = text.toString();
 			// Strip conditional directives regardless of the
 			// PRESERVE_COMMENTS setting.
@@ -148,6 +155,9 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
     }
 
 	public void endElement(QName element, Augmentations augs) throws XNIException {
+        if (rawTextDepth > 0 && Constants.rawTextElements.contains(element.localpart.toLowerCase())) {
+            rawTextDepth--;
+        }
         Ops topOp = peekTop();
         if (Ops.REMOVE == topOp) {
 			// content is removed altogether
@@ -233,6 +243,9 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 		// see if we have a policy for this tag.
         String tagNameLowerCase = element.localpart.toLowerCase();
         Tag tag = policy.getTagByLowercaseName(tagNameLowerCase);
+        if (Constants.rawTextElements.contains(tagNameLowerCase)) {
+            rawTextDepth++;
+        }
 
 		/*
 		 * Handle the automatic translation of <param> to nested <embed> for IE.
