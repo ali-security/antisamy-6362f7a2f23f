@@ -24,6 +24,7 @@
 package org.owasp.validator.html.scan;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 import org.owasp.validator.html.Policy;
 import org.owasp.validator.html.model.Attribute;
@@ -56,6 +57,19 @@ public class Constants {
         "iframe", "noembed", "noframes", "noscript", "plaintext", "script",
         "style", "textarea", "title", "xmp"
     ));
+
+    /*
+     * Comment text a browser would end before the end of the comment the
+     * HTML parser produced: "-->" or "--!>" anywhere, or ">" / "->" right
+     * after the opening "<!--". Such a comment must not be kept: once
+     * rendered, the text following the early end would be interpreted as
+     * markup (mutation XSS, CVE-2024-23635).
+     */
+    private static final Pattern unsafeCommentText = Pattern.compile("^-?>|--!?>");
+
+    static boolean isUnsafeCommentText(String text) {
+        return text != null && unsafeCommentText.matcher(text).find();
+    }
 
     static {
         Attribute paramNameAttr = new Attribute("name", Arrays.asList(Policy.ANYTHING_REGEXP), Collections.<String>emptyList(), null, null );

@@ -1522,6 +1522,82 @@ static final String test33 = "<html>\n"
         assertEquals("<div>text <!-- comment --></div>", as.scan("<div>text <!-- comment --></div>", keep, AntiSamy.SAX).getCleanHTML());
     }
 
+    @Test
+    public void testBangCommentsWhenPreservingComments() throws ScanException, PolicyException {
+        // Concern is that when preserving comments, certain endings of comments would be
+        // misinterpreted.
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        assertThat(
+            as.scan("<!--<div/>--!><img src=x onerror=mxss(1)> <li>--></p>", revised, AntiSamy.DOM)
+                .getCleanHTML(),
+            not(containsString("mxss")));
+        assertThat(
+            as.scan("<!--<div/>--!><img src=x onerror=mxss(1)> <li>--></p>", revised, AntiSamy.SAX)
+                .getCleanHTML(),
+            not(containsString("mxss")));
+        assertThat(
+            as.scan(
+                    "<!--<div/>--><img src=x onerror=mxss(1)> <li>--></p><input/>",
+                    revised,
+                    AntiSamy.DOM)
+                .getCleanHTML(),
+            not(containsString("mxss")));
+        assertThat(
+            as.scan(
+                    "<!--<div/>--><img src=x onerror=mxss(1)> <li>--></p><input/>",
+                    revised,
+                    AntiSamy.SAX)
+                .getCleanHTML(),
+            not(containsString("mxss")));
+    }
+
+    @Test
+    public void testCommentsEndedEarlyByBrowsersAreNotPreserved() throws ScanException, PolicyException {
+        // CVE-2024-23635: a browser ends a comment at "--!>", and at ">" or "->" right after
+        // "<!--", while the HTML parser keeps reading the comment up to "-->". A preserved comment
+        // with such text would be ended early once rendered and the markup it carries would run.
+        // Checked for both scanners and both serializers, including endings that only appear once
+        // conditional directives are stripped from the comment.
+        String[] payloads = {
+                "<!--<div/>--!><img src=x onerror=mxss(1)> <li>--></p>",
+                "<div><!--a--!><img src=x onerror=mxss(1)>--></div>",
+                "<!--><img src=x onerror=mxss(1)>-->",
+                "<!---><img src=x onerror=mxss(1)>-->",
+                "<p><!--><img src=x onerror=mxss(1)>--></p>",
+                "<p><!---><img src=x onerror=mxss(1)>--></p>",
+                "<!--a--[if IE]!><img src=x onerror=mxss(1)>-->",
+                "<div><!--a--[if IE]!><img src=x onerror=mxss(1)>--></div>",
+                "<!--[if IE]-><img src=x onerror=mxss(1)>-->",
+                "<div><!--[if IE]-><img src=x onerror=mxss(1)>--></div>",
+                "<!--[if IE]>--!><img src=x onerror=mxss(1)>-->",
+                "<div><!--[if IE]>--!><img src=x onerror=mxss(1)>--></div>"
+        };
+
+        TestPolicy revised = policy.cloneWithDirective(Policy.PRESERVE_COMMENTS, "true");
+        StringBuilder leaks = new StringBuilder();
+        for (String useXhtml : new String[]{"true", "false"}) {
+            TestPolicy scanPolicy = revised.cloneWithDirective(Policy.USE_XHTML, useXhtml);
+            for (String payload : payloads) {
+                for (int scanType : new int[]{AntiSamy.DOM, AntiSamy.SAX}) {
+                    String clean = as.scan(payload, scanPolicy, scanType).getCleanHTML();
+                    if (clean.contains("mxss")) {
+                        leaks.append("\n[useXHTML=").append(useXhtml)
+                                .append(", scanner=").append(scanType == AntiSamy.DOM ? "DOM" : "SAX")
+                                .append("] ").append(payload).append(" => ").append(clean);
+                    }
+                }
+            }
+        }
+        assertTrue("Comments ended early by browsers were preserved:" + leaks, leaks.length() == 0);
+
+        // well-formed comments are still preserved
+        TestPolicy keep = revised.cloneWithDirective(Policy.PRESERVE_SPACE, "true").cloneWithDirective(Policy.FORMAT_OUTPUT, "false");
+        for (int scanType : new int[]{AntiSamy.DOM, AntiSamy.SAX}) {
+            assertEquals("<div>text <!-- comment --></div>", as.scan("<div>text <!-- comment --></div>", keep, scanType).getCleanHTML());
+            assertEquals("<div>text <!-- a-b > c! --></div>", as.scan("<div>text <!-- a-b > c! --></div>", keep, scanType).getCleanHTML());
+        }
+    }
+
     // TODO: This issue is a valid enhancement request. We are trying to decide whether to implement in the future.
     // Commenting out the test case for now so test failures aren't included in a released version of AntiSamy.
 /*
